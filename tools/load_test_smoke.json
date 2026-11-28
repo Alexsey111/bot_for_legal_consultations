@@ -1,0 +1,15 @@
+{
+  "questions": 20,
+  "llm_answers": 2,
+  "retrieval_seconds_total": 73.2,
+  "p50": 3.089,
+  "p95": 11.459,
+  "max": 19.448,
+  "mean": 4.732,
+  "errors": 0,
+  "error_samples": [],
+  "empty_retrieval": 0,
+  "cache_size": 2,
+  "answer_len_min": 906,
+  "answer_len_max": 1103
+}
