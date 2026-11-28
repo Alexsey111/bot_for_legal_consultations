@@ -1533,17 +1533,27 @@ async def send_long_message(message: Message, text: str, parse_mode: str | None 
     
     parts: List[str] = []
     current_part = ""
-    
+
+    def flush():
+        nonlocal current_part
+        if current_part:
+            parts.append(current_part.rstrip("\n"))
+            current_part = ""
+
     for line in text.split("\n"):
+        # Ответ модели часто идёт без переносов: строку длиннее лимита
+        # нельзя отправить целиком, Telegram вернёт 400 «message is too long».
+        while len(line) > MAX_LENGTH:
+            flush()
+            parts.append(line[:MAX_LENGTH])
+            line = line[MAX_LENGTH:]
         if len(current_part) + len(line) + 1 <= MAX_LENGTH:
             current_part += line + "\n"
         else:
-            if current_part:
-                parts.append(current_part)
+            flush()
             current_part = line + "\n"
-    
-    if current_part:
-        parts.append(current_part)
+
+    flush()
     
     for i, part in enumerate(parts):
         await message.answer(part, parse_mode=parse_mode)

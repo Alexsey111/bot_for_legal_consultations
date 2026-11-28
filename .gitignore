@@ -234,3 +234,7 @@ experiments/
 
 # локальный резерв индекса перед переиндексацией
 chroma_legal_db_old_model/
+
+# Бэкапы .env (содержат токены)
+.env.bak*
+.env.backup*
