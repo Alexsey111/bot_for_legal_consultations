@@ -1051,6 +1051,7 @@ class LegalRAG:
     OTHER_BRANCH_MARKERS = (
         "наказание", "уголовн", "лишение свободы", "приговор", "административн",
         "гибдд", "прописк", "штрафстоянк", "депутат", "налогов", "таможн",
+        "превышени", "скорост", "дтп", "паспорт", "водительск", "алимент",
     )
     # ...но если человек спрашивает про гражданские последствия того же
     # события («как взыскать ущерб от кражи»), это уже ГК — не отказываем.
@@ -1115,10 +1116,19 @@ class LegalRAG:
             return {"relevant": True, "best_cosine": best, "coverage": 0.0}
 
         texts = " ".join(d.page_content.lower() for d, _ in probe[:5])
-        coverage = sum(1 for w in words if w[:5] in texts) / len(words)
+        matched_words = [w for w in words if w[:5] in texts]
+        coverage = len(matched_words) / len(words)
+
+        # Короткий вопрос («хочу купить квартиру») набирает 1 совпадение из 3 —
+        # это 0.33 при пороге 0.34, и хороший вопрос отбивался как чужой.
+        # Правило: если значимых слов не больше трёх и хотя бы одно нашлось
+        # в текстах, тема своя — решает уже поиск, а не этот отсев.
+        short_with_hit = len(words) <= 3 and len(matched_words) >= 1
 
         relevant = best >= RELEVANCE_HARD_COSINE and (
-            best >= RELEVANCE_SOFT_COSINE or coverage >= RELEVANCE_MIN_COVERAGE
+            best >= RELEVANCE_SOFT_COSINE
+            or coverage >= RELEVANCE_MIN_COVERAGE
+            or short_with_hit
         )
         return {"relevant": relevant, "best_cosine": best, "coverage": coverage}
 

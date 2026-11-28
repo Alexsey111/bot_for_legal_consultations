@@ -28,6 +28,7 @@ https://www.zetetic.net/sqlcipher/
 """
 
 import os
+import re
 import hashlib
 import sqlite3
 import json
@@ -1133,6 +1134,11 @@ class FieldLevelEncryptionWrapper:
 
         return str_value
 
+    @staticmethod
+    def _looks_encrypted(value: str) -> bool:
+        """Шифртекст имеет вид «номер_версии:токен Fernet»."""
+        return bool(re.fullmatch(r"\d+:gAAAA[A-Za-z0-9_\-=+/]+", value or ""))
+
     def decrypt_field(self, encrypted_value: str, field_type: str) -> str:
         """
         Расшифровывает поле
@@ -1160,6 +1166,13 @@ class FieldLevelEncryptionWrapper:
             'query_text', 'answer_text', 'comment',
         ]
         if field_type in encrypted_field_types:
+            # Старые записи лежат открытым текстом (username, first_name писались
+            # до включения шифрования). Пытаться их расшифровать — гарантированный
+            # InvalidToken и пустое поле в ответе. Шифртекст всегда начинается
+            # с номера версии ключа и токена Fernet «N:gAAAA…».
+            if not self._looks_encrypted(encrypted_value):
+                return encrypted_value
+
             try:
                 return self.encryption.decrypt(encrypted_value)
             except Exception as e:

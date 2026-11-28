@@ -1894,21 +1894,9 @@ async def cmd_consultation(message: Message, state: FSMContext):
     await state.set_state(ConsultationForm.waiting_for_date)
 from datetime import datetime, timedelta
 
-def parse_user_date(user_input: str) -> str:
-    """Преобразует текст пользователя в дату"""
-    user_input_lower = user_input.lower().strip()
-    today = datetime.now()
-    
-    # Обработка относительных дат
-    if user_input_lower in ['сегодня', 'today']:
-        return today.strftime('%d.%m.%Y')
-    elif user_input_lower in ['завтра', 'tomorrow']:
-        return (today + timedelta(days=1)).strftime('%d.%m.%Y')
-    elif user_input_lower in ['послезавтра']:
-        return (today + timedelta(days=2)).strftime('%d.%m.%Y')
-    
-    # Если уже в формате даты - возвращаем как есть
-    return user_input
+from consultation_parsing import parse_user_date, parse_user_time
+
+
 
 @dp.message(ConsultationForm.waiting_for_date)
 async def process_consultation_date(message: Message, state: FSMContext):
@@ -1917,11 +1905,21 @@ async def process_consultation_date(message: Message, state: FSMContext):
         await state.clear()
         await message.answer("❌ Запись на консультацию отменена.", reply_markup=ReplyKeyboardRemove())
         return
-    
-    # Преобразуем в дату
-    parsed_date = parse_user_date(message.text)
-    
-    await state.update_data(preferred_date=parsed_date)  # ← Сохраняем преобразованную дату
+
+    ok, parsed_date, error = parse_user_date(message.text)
+
+    if not ok:
+        await message.answer(
+            f"❌ {error}. Укажите дату в формате 25.02.2026 или словом «завтра».\n\n"
+            "Шаг 1/4: Укажите желаемую дату консультации",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[[KeyboardButton(text="❌ Отменить")]],
+                resize_keyboard=True
+            )
+        )
+        return
+
+    await state.update_data(preferred_date=parsed_date)
     await message.answer(
         f"✅ Дата: {parsed_date}\n\n"
         f"Шаг 2/4: Укажите желаемое время\n"
@@ -1948,7 +1946,24 @@ async def process_consultation_time(message: Message, state: FSMContext):
         )
         return
     
-    await state.update_data(preferred_time=message.text)
+    ok, parsed_time, error = parse_user_time(message.text)
+
+    if not ok:
+        await message.answer(
+            f"❌ {error}. Укажите время как 14:00 или словом «утро», «день», «вечер».\n\n"
+            "Шаг 2/4: Укажите желаемое время",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard=[
+                    [KeyboardButton(text="10:00"), KeyboardButton(text="14:00")],
+                    [KeyboardButton(text="16:00"), KeyboardButton(text="18:00")],
+                    [KeyboardButton(text="❌ Отменить")]
+                ],
+                resize_keyboard=True
+            )
+        )
+        return
+
+    await state.update_data(preferred_time=parsed_time)
     await message.answer(
         "Шаг 3/4: Укажите тему консультации\n"
         "(например: купля-продажа квартиры, договор, наследство)",
