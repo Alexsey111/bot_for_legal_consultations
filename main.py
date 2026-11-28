@@ -52,6 +52,7 @@ from prometheus_client import Counter, Histogram, Gauge, start_http_server
 
 # Local imports
 from rag_engine import generate_answer, get_cache_stats, get_db_stats
+from pii_scrub import mask_pii
 from sql_logger import get_db_async as get_db  # Используем async-версию для async-кода
 
 # FSM для записи на консультацию
@@ -2811,6 +2812,40 @@ async def cmd_article(message: Message, command: CommandObject):
         await safe_react(message, "❌")
         await message.answer("❌ Ошибка получения статьи. Попробуйте позже.")
 
+async def save_pii_from_text(user_id: int, text: str) -> None:
+    """Сохраняет телефон и имя, если человек назвал их в самом вопросе.
+
+    DEF-025: раньше телефон сохранялся только когда сообщение целиком было
+    телефоном, а имя всегда бралось из профиля Telegram.
+    """
+    _, found = mask_pii(text)
+    if not found:
+        return
+
+    global sql_db
+    try:
+        if "phone" in found:
+            encrypted = sql_db.secure_db.encrypt_field(found["phone"], "phone")
+            async with sql_db._get_connection_async() as conn:
+                await conn.execute(
+                    "UPDATE users SET phone = ? WHERE user_id = ?",
+                    (encrypted, user_id)
+                )
+                await conn.commit()
+
+        if "name" in found:
+            async with sql_db._get_connection_async() as conn:
+                await conn.execute(
+                    "UPDATE users SET first_name = ? WHERE user_id = ?",
+                    (found["name"], user_id)
+                )
+                await conn.commit()
+
+        logger.info(f"PII saved from text: {sorted(found)}")
+    except Exception as e:
+        logger.warning(f"PII save failed: {type(e).__name__}")
+
+
 @dp.message(F.text)
 async def handle_question(message: Message):
     """Обработчик текстовых вопросов"""
@@ -2857,6 +2892,10 @@ async def handle_question(message: Message):
         )
         return
     
+    # Имя и телефон, названные в самом вопросе, сохраняем: иначе /mydata
+    # показывает ник из Telegram, а введённый телефон теряется (DEF-025).
+    await save_pii_from_text(user_id, user_query)
+
     # Обновляем активность пользователя
     await update_user_activity(user_id, user_info)
     

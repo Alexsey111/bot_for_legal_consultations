@@ -20,6 +20,7 @@ from langchain_openai import ChatOpenAI
 from sentence_transformers import CrossEncoder
 
 from database import LegalVectorDB
+from pii_scrub import mask_pii, strip_pii_scaffolding
 
 log = structlog.get_logger()
 
@@ -1058,6 +1059,8 @@ class LegalRAG:
     CIVIL_MARKERS = (
         "взыска", "возмест", "ущерб", "договор", "сделк", "иск", "компенсац",
         "неустойк", "убытк", "наследств", "собственност", "аренд", "займ",
+        "подар", "дарин", "квартир", "купл", "продаж", "жилищ", "задато",
+        "дарени", "имуществ", "обязательств", "правонарушен",
     )
 
     # ---------- DEF-014: сообщение об отказе для человека ----------
@@ -1119,11 +1122,25 @@ class LegalRAG:
         matched_words = [w for w in words if w[:5] in texts]
         coverage = len(matched_words) / len(words)
 
-        # Короткий вопрос («хочу купить квартиру») набирает 1 совпадение из 3 —
-        # это 0.33 при пороге 0.34, и хороший вопрос отбивался как чужой.
-        # Правило: если значимых слов не больше трёх и хотя бы одно нашлось
-        # в текстах, тема своя — решает уже поиск, а не этот отсев.
-        short_with_hit = len(words) <= 3 and len(matched_words) >= 1
+        # Слово, найденное в одном документе, — случайность: «билет» есть
+        # в главе о перевозке, и вопрос про цену билета проходил как
+        # гражданско-правовой. Считаем совпадение устойчивым, если слово
+        # встретилось хотя бы в двух из пяти документов.
+        probe_texts = [d.page_content.lower() for d, _ in probe[:5]]
+        solid_words = [
+            w for w in matched_words
+            if sum(1 for t in probe_texts if w[:5] in t) >= 2
+        ]
+
+        # Короткий вопрос упирается в порог: «хочу подарить квартиру сыну» дал
+        # 0.25 при 0.34. Правило: если косинус выше жёсткого порога и в вопросе
+        # есть гражданско-правовой термин (или слово устойчиво встречается
+        # в подборке), решает уже поиск по статьям, а не этот отсев.
+        civil_prefixes = tuple(m[:5] for m in self.CIVIL_MARKERS)
+        civil_hit = any(
+            w[:5] in civil_prefixes or w in solid_words for w in matched_words
+        )
+        short_with_hit = len(words) <= 6 and civil_hit
 
         relevant = best >= RELEVANCE_HARD_COSINE and (
             best >= RELEVANCE_SOFT_COSINE
@@ -1480,7 +1497,14 @@ class LegalRAG:
         if not self._is_safe(question):
             log.warning(f"Unsafe query detected: {question[:100]}")
             return "⚠️ Запрос отклонен системой безопасности."
-        
+
+        # Персональные данные не должны попадать ни в модель, ни в индекс,
+        # ни в кеш: вырезаем их из текста до поиска.
+        masked_question, found_pii = mask_pii(question)
+        if found_pii:
+            log.info(f"PII masked in query: {sorted(found_pii)}")
+        question = strip_pii_scaffolding(masked_question)
+
         # Проверяем кеш
         cached = self.cache.get(question)
         if cached:
