@@ -1481,7 +1481,8 @@ async def track_user_query(user_id: int):
 
 @db_operation
 async def save_user_query(user_id: int, query_text: str, answer_text: str, query_type: str):
-    """Сохраняет запрос пользователя в БД"""
+    """Сохраняет запрос пользователя в БД. ПД вырезаются до записи (DEF-026)."""
+    query_text, _ = mask_pii(query_text)
     async with sql_db._get_connection_async() as conn:
         await conn.execute("""
             INSERT INTO user_queries (user_id, query_text, answer_text, query_type)
@@ -1845,7 +1846,7 @@ async def cmd_ask(message: Message, command: CommandObject):
         
         # Обновление сессии
         session = await get_or_create_session(user_id)
-        session.add_interaction(f"/ask {user_query[:50]}", answer, [])
+        session.add_interaction(f"/ask {mask_pii(user_query)[0][:50]}", answer, [])
         await save_session(session)
         
         # Сохранение в БД (с единообразной обработкой ошибок)
@@ -2892,12 +2893,16 @@ async def handle_question(message: Message):
         )
         return
     
+    # Обновляем активность пользователя. Это перезапишет first_name значением
+    # из профиля Telegram, поэтому имя из текста сохраняем после него.
+    await update_user_activity(user_id, user_info)
+
     # Имя и телефон, названные в самом вопросе, сохраняем: иначе /mydata
     # показывает ник из Telegram, а введённый телефон теряется (DEF-025).
     await save_pii_from_text(user_id, user_query)
 
-    # Обновляем активность пользователя
-    await update_user_activity(user_id, user_info)
+    # В журнал запросов текст идёт без ПД (DEF-026).
+    stored_query, _ = mask_pii(user_query)
     
     if user_query == "❓ Другой вопрос":
         await message.answer(
@@ -3064,7 +3069,7 @@ async def handle_question(message: Message):
             query_type = "general"
         
         # Обновляем сессии
-        session.add_interaction(user_query, answer, article_nums)
+        session.add_interaction(stored_query, answer, article_nums)
         await save_session(session)
         
         # Сохранение в SQL БД (queries таблица)
@@ -3078,7 +3083,7 @@ async def handle_question(message: Message):
                 VALUES (?, ?, ?, ?, ?, ?)
             """, (
                 user_id, 
-                user_query,
+                stored_query,
                 query_type,
                 ','.join(article_nums) if article_nums else None,
                 answer,
